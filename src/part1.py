@@ -13,6 +13,11 @@ DATA_DIR = REPO_ROOT / "data"
 OUTPUT_DIR = REPO_ROOT / "output"
 DEFAULT_RELEASE = DATA_DIR / "fhfa" / "2026-02-04"
 
+#explored data models in data_exploration.ipynb
+#following columns come from the following data sets with the original name afterward
+#state_abbr, state_fips, state_name - fhfa tables place_id, bps tables FIPS, fhfa place_name
+#create year column, one year row from 2015-2025 for each state + DC no data from tables needed
+#hpi_annual_avg
 
 def main(release_dir: Path) -> None:
     raise NotImplementedError
