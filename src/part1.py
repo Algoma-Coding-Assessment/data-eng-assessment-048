@@ -8,25 +8,116 @@ You may add modules, helpers and dependencies. Keep this command working as desc
 import sys
 from pathlib import Path
 
+import pandas as pd
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = REPO_ROOT / "data"
 OUTPUT_DIR = REPO_ROOT / "output"
 DEFAULT_RELEASE = DATA_DIR / "fhfa" / "2026-02-04"
+BPS_ANNUAL_DIR = DATA_DIR / "census" / "bps" / "annual"
+YEARS = range(2014, 2026)  # 2014 is only there for 2015's hpi_yoy_pct; dropped before writing
+
+# FHFA columns shared by every release (later releases add extra columns: H, rstderr, note)
+FHFA_COLUMNS = ["hpi_type", "hpi_flavor", "frequency", "level", "place_name", "place_id",
+                "yr", "period", "index_nsa", "index_sa"]
+
+# The BPS files have a two-row header (+ a blank line) that pandas can't use directly, so we name
+# the 29 columns ourselves: 5 id columns, then bldgs/units/value for each structure size, first as
+# Census's estimates (incl. imputation for non-reporters), then the same 12 as reported-only ("rep").
+BPS_UNIT_TYPES = ["1_unit", "2_units", "3_4_units", "5plus_units"]
+BPS_COLUMNS = (
+    ["survey_date", "fips", "region_code", "division_code", "name"]
+    + [f"{t}_{m}" for t in BPS_UNIT_TYPES for m in ("bldgs", "units", "value")]
+    + [f"{t}_rep_{m}" for t in BPS_UNIT_TYPES for m in ("bldgs", "units", "value")]
+)
 
 #explored data models in data_exploration.ipynb
 #following columns come from the following data sets with the original name afterward
+
 #state_abbr, state_fips, state_name - fhfa tables place_id, bps tables FIPS, fhfa place_name
+
 #create year column, one year row from 2014-2025 for each state + DC no data from tables needed
+
 #hpi_annual_avg, hpi_type == traditional, hpi_flavor == purchase-only, frequency == quarterly, level == State., avg of quarterly values in index_sa blank!=0, skip if blank, if not all four quarters exist, average the three and make that the missing quarter (flag in notes of this column and yoy pct that this occured)
+
 #hpi_yoy_pct, (current year hpi_annual_avg - previous year hpi_annual_avg)/previous year hpi_annual_avg * 100, skip if previous year is blank
+
 #units_total, units_single_family, units_multi_family, census bps annual tables, single family is 1-unit units, multi-family is 2+ unit units, total is single + multi
+
 #permit_value_thousands, census bps annual tables, sum of all normal permit value columns (non rep), already in thousands
+
 #permits_status, part 1 will be reported as all data comes from existing files
+
 #population, popest 2020 file for pre 2020 data (take 2020 from 2025 file as data may have been updated in new drop and may be more accurate), popest 2025 file for 2020-2025 data, matching year to column
+
 #units_per_1k_pop, divide units_total by population/1000
 
 #NOTE: drop all non-us states and dc from the census bps tables (us virgin islands, puerto rico, etc.), will hard code once, drop if not in
 #NOTE: drop 2014 after yoy for 205 has been calculated
+
+##############################################################
+############# state_abbr, state_fips, state_name #############
+##############################################################
+
+def read_fhfa_state_hpi(release_dir: Path) -> pd.DataFrame:
+    """One FHFA release, cut to the traditional, purchase-only, quarterly, state-level series."""
+    hpi = pd.read_csv(release_dir / "hpi_master.csv", usecols=FHFA_COLUMNS)
+    keep = (
+        (hpi["hpi_type"] == "traditional")
+        & (hpi["hpi_flavor"] == "purchase-only")
+        & (hpi["frequency"] == "quarterly")
+        & (hpi["level"] == "State")
+    )
+    return hpi[keep]
+
+
+def read_bps_file(path: Path) -> pd.DataFrame:
+    """One Census BPS state file, with our own column names (header rows + blank line skipped)."""
+    bps = pd.read_csv(path, skiprows=3, header=None, names=BPS_COLUMNS, dtype={"fips": str})
+    bps["name"] = bps["name"].str.strip()
+    return bps
+
+
+def get_states(release_dir: Path) -> pd.DataFrame:
+    """state_abbr and state_name from FHFA's state rows; state_fips from the BPS files, matched on name.
+
+    FHFA's state level is exactly the 50 states + DC, so it defines which states we keep. Matching
+    the BPS rows to it by name drops everything else BPS carries (US total, regions, divisions,
+    territories) without listing them.
+    """
+    fhfa = read_fhfa_state_hpi(release_dir)
+    states = (
+        fhfa[["place_id", "place_name"]]
+        .drop_duplicates()
+        .rename(columns={"place_id": "state_abbr", "place_name": "state_name"})
+    )
+
+    bps = pd.concat(read_bps_file(p) for p in sorted(BPS_ANNUAL_DIR.glob("st*a.txt")))
+    fips = (
+        bps[["fips", "name"]]
+        .drop_duplicates()
+        .rename(columns={"fips": "state_fips", "name": "state_name"})
+    )
+    fips = fips[fips["state_name"].isin(states["state_name"])]
+    # one_to_one: fails loudly if a state name maps to two FIPS codes across years (or vice versa)
+    states = states.merge(fips, on="state_name", how="left", validate="one_to_one")
+
+    assert len(states) == 51, f"expected 50 states + DC from FHFA, got {len(states)}"
+    assert states["state_abbr"].str.fullmatch(r"[A-Z]{2}").all(), "state_abbr not all 2-letter codes"
+    no_fips = states.loc[states["state_fips"].isna(), "state_name"].tolist()
+    assert not no_fips, f"no BPS FIPS code found for: {no_fips}"
+    assert states["state_fips"].str.fullmatch(r"\d{2}").all(), "state_fips not all 2-digit strings"
+    return states[["state_abbr", "state_fips", "state_name"]].sort_values("state_abbr", ignore_index=True)
+
+
+def build_spine(release_dir: Path, years=YEARS) -> pd.DataFrame:
+    """One row per state per year: the frame every other column gets joined onto.
+
+    Gives state_abbr, state_fips, state_name and year.
+    """
+    years_df = pd.DataFrame({"year": list(years)})
+    return get_states(release_dir).merge(years_df, how="cross")
+
 
 def main(release_dir: Path) -> None:
     raise NotImplementedError
