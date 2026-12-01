@@ -15,6 +15,7 @@ DATA_DIR = REPO_ROOT / "data"
 OUTPUT_DIR = REPO_ROOT / "output"
 DEFAULT_RELEASE = DATA_DIR / "fhfa" / "2026-02-04"
 BPS_ANNUAL_DIR = DATA_DIR / "census" / "bps" / "annual"
+POPEST_DIR = DATA_DIR / "census" / "popest"
 YEARS = range(2014, 2026)  # 2014 is only there for 2015's hpi_yoy_pct; dropped before writing
 
 # FHFA columns shared by every release (later releases add extra columns: H, rstderr, note)
@@ -209,6 +210,56 @@ def get_permit_value() -> pd.DataFrame:
     return bps[["state_fips", "year", "permit_value_thousands"]]
 
 
+################################################################
+######################## permits_status ########################
+################################################################
+
+def get_permits_status() -> pd.DataFrame:
+    """'reported' for every state-year whose permit figures come from an annual Census BPS file.
+
+    Part 1 only uses annual files, so every state-year with permit data is 'reported'.
+    """
+    bps = read_bps_annual()
+    bps["permits_status"] = "reported"
+
+    bps = bps.rename(columns={"fips": "state_fips"})
+    return bps[["state_fips", "year", "permits_status"]]
+
+
+################################################################
+########################## population ##########################
+################################################################
+
+def read_popest(path: Path) -> pd.DataFrame:
+    """One Census population estimates file, reshaped to one row per state per year.
+
+    The file has one row per state and one POPESTIMATEyyyy column per year (July 1 population),
+    so melt turns those columns into rows, and the year is the last four characters of the column name.
+    """
+    pop = pd.read_csv(path, encoding="latin-1", dtype={"STATE": str})
+    pop = pop[pop["SUMLEV"] == 40]  # 040 = state level (drops US, regions, divisions; Puerto Rico drops at the join)
+
+    pop_columns = [col for col in pop.columns if col.startswith("POPESTIMATE")]
+    pop = pop.melt(id_vars="STATE", value_vars=pop_columns, var_name="year", value_name="population")
+    pop["year"] = pop["year"].str[-4:].astype(int)
+
+    return pop.rename(columns={"STATE": "state_fips"})
+
+
+def get_population() -> pd.DataFrame:
+    """July 1 resident population, per state per year.
+
+    Vintage 2020 file for years before 2020, Vintage 2025 file for 2020 onwards. Both files have
+    2020: the 2025 vintage is used because it is the newer estimate, built on the 2020 census.
+    """
+    pop_2020_vintage = read_popest(POPEST_DIR / "nst-est2020-alldata.csv")
+    pop_2020_vintage = pop_2020_vintage[pop_2020_vintage["year"] < 2020]
+
+    pop_2025_vintage = read_popest(POPEST_DIR / "NST-EST2025-ALLDATA.csv")
+
+    return pd.concat([pop_2020_vintage, pop_2025_vintage])
+
+
 def main(release_dir: Path) -> None:
     table = build_spine(release_dir)
 
@@ -222,6 +273,13 @@ def main(release_dir: Path) -> None:
 
     permit_value = get_permit_value()
     table = table.merge(permit_value, on=["state_fips", "year"], how="left", validate="one_to_one")
+
+    permits_status = get_permits_status()
+    table = table.merge(permits_status, on=["state_fips", "year"], how="left", validate="one_to_one")
+
+    # one_to_one also catches the two population vintages overlapping on a year
+    population = get_population()
+    table = table.merge(population, on=["state_fips", "year"], how="left", validate="one_to_one")
 
     print(table.head(20))
 
