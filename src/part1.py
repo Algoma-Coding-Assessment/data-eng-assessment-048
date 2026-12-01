@@ -127,57 +127,15 @@ def build_spine(release_dir: Path, years=YEARS) -> pd.DataFrame:
 def get_hpi_annual_avg(release_dir: Path) -> pd.DataFrame:
     """The year's average of the quarterly index_sa values, per state.
 
-    If a year has fewer than 4 quarters (e.g. 2025 in the 2026-02-04 release only has Q1-Q3),
-    it averages the quarters that exist. That's the same result as filling the missing quarter
-    with the average of the others. hpi_quarters records how many quarters went into each
-    average, so partial years can be flagged.
-    """
-    hpi = read_fhfa_state_hpi(release_dir)
-
-    # mean and count both skip blank index_sa values, so blank quarters are left out automatically
-    annual = hpi.groupby(["place_id", "yr"])["index_sa"].agg(["mean", "count"]).reset_index()
-
-    annual = annual.rename(columns={
-        "place_id": "state_abbr",
-        "yr": "year",
-        "mean": "hpi_annual_avg",
-        "count": "hpi_quarters",
-    })
-    return annual
-
-
-################################################################
-########################## hpi_yoy_pct #########################
-################################################################
-
-def get_hpi_yoy_pct(annual: pd.DataFrame) -> pd.DataFrame:
-    """Percent change in hpi_annual_avg from the same state's previous year."""
-    prev = annual[["state_abbr", "year", "hpi_annual_avg"]].copy()
-    prev["year"] = prev["year"] + 1  # 2024's average now sits on the 2025 row
-    prev = prev.rename(columns={"hpi_annual_avg": "prev_hpi_annual_avg"})
-
-    annual = annual.merge(prev, on=["state_abbr", "year"], how="left")
-    # a missing previous year gives NaN, so "skip if previous year is blank" happens automatically
-    annual["hpi_yoy_pct"] = (annual["hpi_annual_avg"] - annual["prev_hpi_annual_avg"]) / annual["prev_hpi_annual_avg"] * 100
-    return annual
-
-
-################################################################
-######## alternative for partial years (not exported) ##########
-################################################################
-
-def get_hpi_annual_avg_projected(release_dir: Path) -> pd.DataFrame:
-    """Alternative hpi_annual_avg for years with missing quarters: project them instead of ignoring them.
-
-    For a partial year, each missing quarter is projected forward from the latest published quarter at
-    the past year's growth rate:
+    Complete years are a plain average of the four quarters. For a partial year (e.g. 2025 in the
+    2026-02-04 release only has Q1-Q3), each missing quarter is projected forward from the latest
+    published quarter at the past year's growth rate, then all four are averaged:
         growth per quarter = (latest quarter / same quarter last year) ** (1/4)
         e.g. 2025 Q1-Q3 known: Q4 = Q3 * growth
-    then all four are averaged. Complete years are a plain average, same as hpi_annual_avg.
+    Backtested on 2016-2025 (all 51 states, 2026-10-20 release): with two quarters known this is
+    out by +0.03% on average, vs -1.66% for averaging only the published quarters (-0.01% vs -0.85% with three).
 
-    Backtested on 2016-2025 (all 51 states, 2026-10-20 release), with two quarters known this is
-    out by +0.03% on average vs -1.66% for averaging the known quarters (-0.01% vs -0.85% with three).
-    Kept alongside hpi_annual_avg for comparison; not in the exported 13 columns.
+    hpi_quarters records how many quarters were published, so partial years can be flagged.
     """
     hpi = read_fhfa_state_hpi(release_dir)
     # one row per state-year, one column per quarter (1-4); missing quarters are NaN
@@ -200,9 +158,27 @@ def get_hpi_annual_avg_projected(release_dir: Path) -> pd.DataFrame:
         results.append({
             "state_abbr": state,
             "year": year,
-            "hpi_annual_avg_projected": sum(values) / len(values),
+            "hpi_annual_avg": sum(values) / len(values),
+            "hpi_quarters": len(known),
         })
     return pd.DataFrame(results)
+
+
+################################################################
+########################## hpi_yoy_pct #########################
+################################################################
+
+def get_hpi_yoy_pct(annual: pd.DataFrame) -> pd.DataFrame:
+    """Percent change in hpi_annual_avg from the same state's previous year."""
+    prev = annual[["state_abbr", "year", "hpi_annual_avg"]].copy()
+    prev["year"] = prev["year"] + 1  # 2024's average now sits on the 2025 row
+    prev = prev.rename(columns={"hpi_annual_avg": "prev_hpi_annual_avg"})
+
+    annual = annual.merge(prev, on=["state_abbr", "year"], how="left")
+    # a missing previous year gives NaN, so "skip if previous year is blank" happens automatically
+    annual["hpi_yoy_pct"] = (annual["hpi_annual_avg"] - annual["prev_hpi_annual_avg"]) / annual["prev_hpi_annual_avg"] * 100
+    return annual
+
 
 ################################################################
 ##### units_total, units_single_family, units_multi_family #####
@@ -218,14 +194,18 @@ def read_bps_annual() -> pd.DataFrame:
     return bps
 
 
-def get_units() -> pd.DataFrame:
+def get_units(bps: pd.DataFrame | None = None) -> pd.DataFrame:
     """Housing units authorized by permits, per state per year, from the annual BPS files.
 
     Uses the first set of columns (Census's estimates, which impute for places that didn't report),
     not the "rep" reported-only set: these are Census's published annual totals.
     single family = 1-unit structures; multi family = 2-unit + 3-4 unit + 5+ unit structures.
+
+    bps defaults to the annual files; Part 2 passes in the year-to-date files instead.
     """
-    bps = read_bps_annual()
+    if bps is None:
+        bps = read_bps_annual()
+    bps = bps.copy()
     bps["units_single_family"] = bps["1_unit_units"]
     bps["units_multi_family"] = bps["2_units_units"] + bps["3_4_units_units"] + bps["5plus_units_units"]
     bps["units_total"] = bps["units_single_family"] + bps["units_multi_family"]
@@ -238,13 +218,17 @@ def get_units() -> pd.DataFrame:
 #################### permit_value_thousands ####################
 ################################################################
 
-def get_permit_value() -> pd.DataFrame:
+def get_permit_value(bps: pd.DataFrame | None = None) -> pd.DataFrame:
     """Valuation of the permitted construction, per state per year, in thousands of dollars.
 
     Sums the Value column of each structure size from the same first (non-"rep") set used for units,
     so value and units describe the same construction. BPS already reports value in thousands.
+
+    bps defaults to the annual files; Part 2 passes in the year-to-date files instead.
     """
-    bps = read_bps_annual()
+    if bps is None:
+        bps = read_bps_annual()
+    bps = bps.copy()
     bps["permit_value_thousands"] = (
         bps["1_unit_value"] + bps["2_units_value"] + bps["3_4_units_value"] + bps["5plus_units_value"]
     )
@@ -348,20 +332,20 @@ def export_state_year(table: pd.DataFrame) -> Path:
     return path
 
 
-def main(release_dir: Path) -> None:
-    table = build_spine(release_dir)
+################################################################
+######################### build table ##########################
+################################################################
+
+def build_table(release_dir: Path, years=YEARS) -> pd.DataFrame:
+    """Every column for every state-year, before export. Part 2 reuses this with 2026 added to years.
+
+    Keeps helper columns (hpi_quarters, prev_hpi_annual_avg) and 2014; export_state_year trims them.
+    """
+    table = build_spine(release_dir, years)
 
     hpi = get_hpi_annual_avg(release_dir)
     hpi = get_hpi_yoy_pct(hpi)
     table = table.merge(hpi, on=["state_abbr", "year"], how="left")
-
-    # alternative for partial years (projected missing quarters): kept in the table for comparison, not exported.
-    # The previous year is always complete in practice (only the latest year is partial), so its plain average is fine.
-    projected = get_hpi_annual_avg_projected(release_dir)
-    table = table.merge(projected, on=["state_abbr", "year"], how="left", validate="one_to_one")
-    table["hpi_yoy_pct_projected"] = (
-        (table["hpi_annual_avg_projected"] - table["prev_hpi_annual_avg"]) / table["prev_hpi_annual_avg"] * 100
-    )
 
     # joined on FIPS: the non-state BPS rows (US, regions, divisions, territories) have no match and drop out
     units = get_units()
@@ -378,15 +362,29 @@ def main(release_dir: Path) -> None:
     table = table.merge(population, on=["state_fips", "year"], how="left", validate="one_to_one")
 
     table = add_units_per_1k_pop(table)
+    return table
+
+
+def print_partial_hpi_years(table: pd.DataFrame) -> None:
+    """hpi_quarters isn't an output column, so say which years' HPI averages include projected quarters."""
+    partial = table[(table["year"] >= 2015) & (table["hpi_quarters"] < 4)]
+    if not partial.empty:
+        print(f"Note: hpi_annual_avg projects missing quarters for {len(partial)} state-years "
+              f"in {sorted(partial['year'].unique().tolist())}")
+
+    # a year with no published quarters at all (e.g. 2026 in the 2026-02-04 release) can't be projected
+    blank = table[(table["year"] >= 2015) & table["hpi_annual_avg"].isna()]
+    if not blank.empty:
+        print(f"Note: no HPI published yet for {len(blank)} state-years "
+              f"in {sorted(blank['year'].unique().tolist())}, so hpi_annual_avg and hpi_yoy_pct are blank")
+
+
+def main(release_dir: Path) -> None:
+    table = build_table(release_dir)
 
     path = export_state_year(table)
     print(f"Wrote {path}")
-
-    # hpi_quarters isn't an output column, so say here which years' HPI averages are partial
-    partial = table[(table["year"] >= 2015) & (table["hpi_quarters"] < 4)]
-    if not partial.empty:
-        print(f"Note: hpi_annual_avg uses fewer than 4 quarters for {len(partial)} state-years "
-              f"in {sorted(partial['year'].unique().tolist())}")
+    print_partial_hpi_years(table)
 
 
 if __name__ == "__main__":

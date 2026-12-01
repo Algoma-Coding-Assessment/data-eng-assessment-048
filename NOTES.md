@@ -17,13 +17,8 @@ Averaging only the published quarters understates a rising year. Q1–Q3 sit ear
 - HPI levels aren't comparable across states. Every state is 100 in 1991 Q1, so compare growth, not levels.
 - Permits are authorizations, not completions, and permit value is construction cost, not market value.
 
-## Part 2: judgement calls
-
-**Scaling Jan–Aug 2026 permits to a full year.** Each state gets its own scaling factor: the median, over 2015–2025, of (Jan–Aug units ÷ full-year units) from the year-to-date and annual files. 2026 = Jan–Aug 2026 ÷ that share. I considered dropping 2020 (COVID delayed spring permits) and outlier years, such as one state in 2022 whose Jan–Aug figure is larger than its full year after revisions. The median ignores those without choosing years by hand. Single family, multi family and value are scaled by the same state share, and total = single + multi after rounding, so the unit mix still adds up. Backtest (estimate each year 2016–2025 from the other years' shares): the typical error is about 5% of the full-year total. Using only last year's share is worse (about 6%). A single national share does about as well as per-state shares on average, so per-state is mainly a guard for states whose permit timing differs from the national pattern.
-
-**2026 HPI.** At most two 2026 quarters are published (Q1 in 2026-07-14, Q1–Q2 in 2026-10-20), so 2026 uses the projected average from Part 1 (`get_hpi_annual_avg_projected`). The default release (2026-02-04) has no 2026 quarters, so 2026 HPI is left blank rather than forecast with no 2026 data. Earlier years keep Part 1's plain average, including 2025 in the default release, so Part 2 only adds rows and doesn't change Part 1's.
-
-**2026 population.** There's no 2026 estimate (the latest file is Vintage 2025), so it's projected from 2025 at each state's 2024→2025 growth rate. This feeds `units_per_1k_pop` for 2026, so that is an estimate too, though `permits_status` only marks the permit figures.
+## Part 2
+TODO
 
 ## Part 3
 TODO
