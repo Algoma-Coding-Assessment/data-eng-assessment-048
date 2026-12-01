@@ -167,7 +167,7 @@ def get_hpi_yoy_pct(annual: pd.DataFrame) -> pd.DataFrame:
 def read_bps_annual() -> pd.DataFrame:
     """
     The year comes from the survey date column in the data: annual files use YYYY99 (e.g. 202599),
-    so dividing by 100 gives the year.
+    so the first four characters are the year.
     """
     bps = pd.concat(read_bps_file(p) for p in sorted(BPS_ANNUAL_DIR.glob("st*a.txt")))
     bps["year"] = bps["survey_date"].astype(str).str[:4].astype(int)
@@ -190,6 +190,25 @@ def get_units() -> pd.DataFrame:
     return bps[["state_fips", "year", "units_total", "units_single_family", "units_multi_family"]]
 
 
+################################################################
+#################### permit_value_thousands ####################
+################################################################
+
+def get_permit_value() -> pd.DataFrame:
+    """Valuation of the permitted construction, per state per year, in thousands of dollars.
+
+    Sums the Value column of each structure size from the same first (non-"rep") set used for units,
+    so value and units describe the same construction. BPS already reports value in thousands.
+    """
+    bps = read_bps_annual()
+    bps["permit_value_thousands"] = (
+        bps["1_unit_value"] + bps["2_units_value"] + bps["3_4_units_value"] + bps["5plus_units_value"]
+    )
+
+    bps = bps.rename(columns={"fips": "state_fips"})
+    return bps[["state_fips", "year", "permit_value_thousands"]]
+
+
 def main(release_dir: Path) -> None:
     table = build_spine(release_dir)
 
@@ -200,6 +219,9 @@ def main(release_dir: Path) -> None:
     # joined on FIPS: the non-state BPS rows (US, regions, divisions, territories) have no match and drop out
     units = get_units()
     table = table.merge(units, on=["state_fips", "year"], how="left", validate="one_to_one")
+
+    permit_value = get_permit_value()
+    table = table.merge(permit_value, on=["state_fips", "year"], how="left", validate="one_to_one")
 
     print(table.head(20))
 
