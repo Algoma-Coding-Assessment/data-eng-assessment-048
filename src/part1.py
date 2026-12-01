@@ -144,10 +144,28 @@ def get_hpi_annual_avg(release_dir: Path) -> pd.DataFrame:
     })
     return annual
 
+
+################################################################
+########################## hpi_yoy_pct #########################
+################################################################
+
+def get_hpi_yoy_pct(annual: pd.DataFrame) -> pd.DataFrame:
+    """Percent change in hpi_annual_avg from the same state's previous year."""
+    prev = annual[["state_abbr", "year", "hpi_annual_avg"]].copy()
+    prev["year"] = prev["year"] + 1  # 2024's average now sits on the 2025 row
+    prev = prev.rename(columns={"hpi_annual_avg": "prev_hpi_annual_avg"})
+
+    annual = annual.merge(prev, on=["state_abbr", "year"], how="left")
+    # a missing previous year gives NaN, so "skip if previous year is blank" happens automatically
+    annual["hpi_yoy_pct"] = (annual["hpi_annual_avg"] - annual["prev_hpi_annual_avg"]) / annual["prev_hpi_annual_avg"] * 100
+    return annual
+
+
 def main(release_dir: Path) -> None:
     table = build_spine(release_dir)
 
     hpi = get_hpi_annual_avg(release_dir)
+    hpi = get_hpi_yoy_pct(hpi)
     table = table.merge(hpi, on=["state_abbr", "year"], how="left")
 
     print(table.head(20))
