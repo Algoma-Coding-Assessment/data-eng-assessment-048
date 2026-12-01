@@ -260,6 +260,51 @@ def get_population() -> pd.DataFrame:
     return pd.concat([pop_2020_vintage, pop_2025_vintage])
 
 
+################################################################
+####################### units_per_1k_pop #######################
+################################################################
+
+def add_units_per_1k_pop(table: pd.DataFrame) -> pd.DataFrame:
+    """units_total per 1,000 residents. Both inputs are already in the table, so it's worked out there."""
+    table["units_per_1k_pop"] = table["units_total"] / (table["population"] / 1000)
+    return table
+
+
+################################################################
+############################ export ############################
+################################################################
+
+OUTPUT_COLUMNS = [
+    "state_abbr", "state_fips", "state_name", "year",
+    "hpi_annual_avg", "hpi_yoy_pct",
+    "units_total", "units_single_family", "units_multi_family",
+    "permit_value_thousands", "permits_status",
+    "population", "units_per_1k_pop",
+]
+
+
+def export_state_year(table: pd.DataFrame) -> Path:
+    """Drop 2014, keep the 13 README columns in order, tidy types, and write output/state_year.csv."""
+    table = table[table["year"] >= 2015]  # 2014 was only needed for 2015's hpi_yoy_pct
+    table = table[OUTPUT_COLUMNS].sort_values(["state_abbr", "year"], ignore_index=True)
+
+    # the blank 2014 rows had turned these into decimals; back to whole numbers now they're gone
+    # (astype(int) also fails loudly if any 2015-2025 permit figure is missing)
+    for col in ["units_total", "units_single_family", "units_multi_family", "permit_value_thousands", "population"]:
+        table[col] = table[col].astype(int)
+
+    table["hpi_annual_avg"] = table["hpi_annual_avg"].round(2)
+    table["hpi_yoy_pct"] = table["hpi_yoy_pct"].round(2)
+    table["units_per_1k_pop"] = table["units_per_1k_pop"].round(2)
+
+    assert not table.duplicated(["state_abbr", "year"]).any(), "duplicate state-year rows"
+
+    OUTPUT_DIR.mkdir(exist_ok=True)
+    path = OUTPUT_DIR / "state_year.csv"
+    table.to_csv(path, index=False)
+    return path
+
+
 def main(release_dir: Path) -> None:
     table = build_spine(release_dir)
 
@@ -281,7 +326,16 @@ def main(release_dir: Path) -> None:
     population = get_population()
     table = table.merge(population, on=["state_fips", "year"], how="left", validate="one_to_one")
 
-    print(table.head(20))
+    table = add_units_per_1k_pop(table)
+
+    path = export_state_year(table)
+    print(f"Wrote {path}")
+
+    # hpi_quarters isn't an output column, so say here which years' HPI averages are partial
+    partial = table[(table["year"] >= 2015) & (table["hpi_quarters"] < 4)]
+    if not partial.empty:
+        print(f"Note: hpi_annual_avg uses fewer than 4 quarters for {len(partial)} state-years "
+              f"in {sorted(partial['year'].unique().tolist())}")
 
 
 if __name__ == "__main__":
