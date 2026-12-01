@@ -160,6 +160,35 @@ def get_hpi_yoy_pct(annual: pd.DataFrame) -> pd.DataFrame:
     annual["hpi_yoy_pct"] = (annual["hpi_annual_avg"] - annual["prev_hpi_annual_avg"]) / annual["prev_hpi_annual_avg"] * 100
     return annual
 
+################################################################
+##### units_total, units_single_family, units_multi_family #####
+################################################################
+
+def read_bps_annual() -> pd.DataFrame:
+    """
+    The year comes from the survey date column in the data: annual files use YYYY99 (e.g. 202599),
+    so dividing by 100 gives the year.
+    """
+    bps = pd.concat(read_bps_file(p) for p in sorted(BPS_ANNUAL_DIR.glob("st*a.txt")))
+    bps["year"] = bps["survey_date"].astype(str).str[:4].astype(int)
+    return bps
+
+
+def get_units() -> pd.DataFrame:
+    """Housing units authorized by permits, per state per year, from the annual BPS files.
+
+    Uses the first set of columns (Census's estimates, which impute for places that didn't report),
+    not the "rep" reported-only set: these are Census's published annual totals.
+    single family = 1-unit structures; multi family = 2-unit + 3-4 unit + 5+ unit structures.
+    """
+    bps = read_bps_annual()
+    bps["units_single_family"] = bps["1_unit_units"]
+    bps["units_multi_family"] = bps["2_units_units"] + bps["3_4_units_units"] + bps["5plus_units_units"]
+    bps["units_total"] = bps["units_single_family"] + bps["units_multi_family"]
+
+    bps = bps.rename(columns={"fips": "state_fips"})
+    return bps[["state_fips", "year", "units_total", "units_single_family", "units_multi_family"]]
+
 
 def main(release_dir: Path) -> None:
     table = build_spine(release_dir)
@@ -167,6 +196,10 @@ def main(release_dir: Path) -> None:
     hpi = get_hpi_annual_avg(release_dir)
     hpi = get_hpi_yoy_pct(hpi)
     table = table.merge(hpi, on=["state_abbr", "year"], how="left")
+
+    # joined on FIPS: the non-state BPS rows (US, regions, divisions, territories) have no match and drop out
+    units = get_units()
+    table = table.merge(units, on=["state_fips", "year"], how="left", validate="one_to_one")
 
     print(table.head(20))
 
