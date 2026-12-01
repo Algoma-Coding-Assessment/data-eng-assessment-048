@@ -55,9 +55,9 @@ BPS_COLUMNS = (
 #NOTE: drop all non-us states and dc from the census bps tables (us virgin islands, puerto rico, etc.), will hard code once, drop if not in
 #NOTE: drop 2014 after yoy for 205 has been calculated
 
-##############################################################
-############# state_abbr, state_fips, state_name #############
-##############################################################
+################################################################
+########### state_abbr, state_fips, state_name, year ###########
+################################################################
 
 def read_fhfa_state_hpi(release_dir: Path) -> pd.DataFrame:
     """One FHFA release, cut to the traditional, purchase-only, quarterly, state-level series."""
@@ -119,8 +119,38 @@ def build_spine(release_dir: Path, years=YEARS) -> pd.DataFrame:
     return get_states(release_dir).merge(years_df, how="cross")
 
 
+################################################################
+######################## hpi_annual_avg ########################
+################################################################
+
+def get_hpi_annual_avg(release_dir: Path) -> pd.DataFrame:
+    """The year's average of the quarterly index_sa values, per state.
+
+    If a year has fewer than 4 quarters (e.g. 2025 in the 2026-02-04 release only has Q1-Q3),
+    it averages the quarters that exist. That's the same result as filling the missing quarter
+    with the average of the others. hpi_quarters records how many quarters went into each
+    average, so partial years can be flagged.
+    """
+    hpi = read_fhfa_state_hpi(release_dir)
+
+    # mean and count both skip blank index_sa values, so blank quarters are left out automatically
+    annual = hpi.groupby(["place_id", "yr"])["index_sa"].agg(["mean", "count"]).reset_index()
+
+    annual = annual.rename(columns={
+        "place_id": "state_abbr",
+        "yr": "year",
+        "mean": "hpi_annual_avg",
+        "count": "hpi_quarters",
+    })
+    return annual
+
 def main(release_dir: Path) -> None:
-    raise NotImplementedError
+    table = build_spine(release_dir)
+
+    hpi = get_hpi_annual_avg(release_dir)
+    table = table.merge(hpi, on=["state_abbr", "year"], how="left")
+
+    print(table.head(20))
 
 
 if __name__ == "__main__":
