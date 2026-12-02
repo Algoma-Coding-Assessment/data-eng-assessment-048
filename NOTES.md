@@ -23,8 +23,15 @@
 
 **2026 HPI.** The default release has no 2026 quarters, so 2026 HPI is blank there. The later releases have one or two quarters, and the rest are projected as in Part 1.
 
-## Part 3
-TODO
+## Part 3: judgement calls
+
+**Every release is kept.** Each row in `hpi_quarterly` and `state_year` is tagged with its `release_date` (the folder name), so revised values sit side by side instead of overwriting each other. `hpi_as_of(d)` and `state_year_as_of(d)` pick the newest release on or before `d` and return only its rows. A date before the first release returns nothing.
+
+**Re-running changes nothing.** Loading a release deletes that release's rows and inserts them again in one transaction, so a second run gives the same rows.
+
+**`hpi_revisions` shows every quarter**, not just revised ones, plus a `revision` column (new − old). Quarters that are new in the latest release appear with `old_index_sa` blank.
+
+**`state_year` includes the 2026 rows** from Part 2, since that's the latest version of the table.
 
 ## Part 4: answer
 TODO
