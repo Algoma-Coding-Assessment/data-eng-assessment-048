@@ -106,9 +106,10 @@ def estimate_population(table: pd.DataFrame) -> pd.DataFrame:
     table.loc[is_2026, "population"] = table.loc[is_2026, "state_fips"].map(estimate)
     return table
 
-
-def main(release_dir: Path) -> None:
-    # Part 1's table with 2026 added: 2026 HPI comes from the release (missing quarters projected),
+def build_table_with_2026(release_dir: Path) -> pd.DataFrame:
+    """Part 1's table with 2026 added: 2026 HPI comes from the release (missing quarters projected),
+    and the other columns are estimated from past years' data.
+    """
     table = build_table(release_dir, YEARS)
 
     # swap the blank 2026 permit columns for the estimates
@@ -120,6 +121,10 @@ def main(release_dir: Path) -> None:
     table = estimate_population(table)
     table = add_units_per_1k_pop(table)  # recalculated now 2026 has units and population
 
+    return table
+
+def main(release_dir: Path) -> None:
+    table = build_table_with_2026(release_dir)
     path = export_state_year(table)
     print(f"Wrote {path} (with {ESTIMATE_YEAR} rows)")
     print_partial_hpi_years(table)

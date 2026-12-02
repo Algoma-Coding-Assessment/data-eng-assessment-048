@@ -310,13 +310,13 @@ OUTPUT_COLUMNS = [
 ]
 
 
-def export_state_year(table: pd.DataFrame) -> Path:
-    """Drop 2014, keep the 13 README columns in order, tidy types, and write output/state_year.csv."""
+def format_state_year(table: pd.DataFrame) -> pd.DataFrame:
+    """Drop 2014, keep the 13 README columns in order, tidy types and round. Used for the CSV and the database."""
     table = table[table["year"] >= 2015]  # 2014 was only needed for 2015's hpi_yoy_pct
     table = table[OUTPUT_COLUMNS].sort_values(["state_abbr", "year"], ignore_index=True)
 
     # the blank 2014 rows had turned these into decimals; back to whole numbers now they're gone
-    # (astype(int) also fails loudly if any 2015-2025 permit figure is missing)
+    # (astype(int) also fails loudly if any permit figure is missing)
     for col in ["units_total", "units_single_family", "units_multi_family", "permit_value_thousands", "population"]:
         table[col] = table[col].astype(int)
 
@@ -325,6 +325,12 @@ def export_state_year(table: pd.DataFrame) -> Path:
     table["units_per_1k_pop"] = table["units_per_1k_pop"].round(2)
 
     assert not table.duplicated(["state_abbr", "year"]).any(), "duplicate state-year rows"
+    return table
+
+
+def export_state_year(table: pd.DataFrame) -> Path:
+    """Format the table and write output/state_year.csv."""
+    table = format_state_year(table)
 
     OUTPUT_DIR.mkdir(exist_ok=True)
     path = OUTPUT_DIR / "state_year.csv"
